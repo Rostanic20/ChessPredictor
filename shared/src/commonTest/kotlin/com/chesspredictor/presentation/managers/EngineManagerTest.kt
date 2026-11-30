@@ -14,6 +14,7 @@ import com.chesspredictor.domain.humanlike.HumanMovePredictor
 import com.chesspredictor.domain.humanlike.HumanThinkTime
 import com.chesspredictor.domain.humanlike.MaiaEncoding
 import com.chesspredictor.domain.humanlike.MaiaMoveChooser
+import com.chesspredictor.domain.humanlike.MoveDifficulty
 import com.chesspredictor.domain.humanlike.MoveKind
 import com.chesspredictor.domain.humanlike.ThinkCell
 import com.chesspredictor.domain.humanlike.ThinkPace
@@ -99,9 +100,12 @@ class EngineManagerTest {
 
     private class SlowAnalysisRepository : ChessEngineRepository {
         val pendingAnalyses = mutableListOf<CompletableDeferred<PositionAnalysis>>()
+        var bestMoveRequests = 0
 
-        override suspend fun analyzeBestMove(board: ChessBoard, settings: EngineSettings): ChessMove? =
-            ChessMove(Square('e', 7), Square('e', 5), ChessPiece.Pawn(ChessColor.BLACK))
+        override suspend fun analyzeBestMove(board: ChessBoard, settings: EngineSettings): ChessMove? {
+            bestMoveRequests++
+            return ChessMove(Square('e', 7), Square('e', 5), ChessPiece.Pawn(ChessColor.BLACK))
+        }
 
         override suspend fun analyzePosition(board: ChessBoard, settings: EngineSettings): PositionAnalysis {
             val reply = CompletableDeferred<PositionAnalysis>()
@@ -195,6 +199,30 @@ class EngineManagerTest {
     }
 
     @Test
+    fun anObviousHumanMoveIsPlayedAfterADifficultyAwareThinkTime() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val manager = EngineManager(
+            PendingRepository(), scope,
+            thinkTime = HumanThinkTime(Random(7)),
+            moveChooser = MaiaMoveChooser(favouring("c7c5")),
+            background = StandardTestDispatcher(testScheduler)
+        ).also { it.setReady(true) }
+        val cell = ThinkCell(GamePhase.OPENING, TimeLeft.PLENTY, MoveKind.NORMAL)
+        val replica = HumanThinkTime(Random(7)).also { it.sampleMs(cell, ThinkPace.CASUAL) }
+        val withDifficulty = replica.sampleMs(cell, ThinkPace.CASUAL, MoveDifficulty(playedProbability = 1.0, entropy = 0.0))
+        val withoutDifficulty = HumanThinkTime(Random(7)).also { it.sampleMs(cell, ThinkPace.CASUAL) }.sampleMs(cell, ThinkPace.CASUAL)
+        assertTrue(withoutDifficulty - withDifficulty > 400, "seed must separate the two, got $withDifficulty vs $withoutDifficulty")
+        val delivered = mutableListOf<ChessMove>()
+
+        manager.requestEngineMove(board, EngineSettings(humanStyle = true)) { delivered += it }
+        advanceTimeBy(withDifficulty - 200)
+        assertEquals(emptyList(), delivered)
+        advanceTimeBy(201)
+
+        assertEquals(listOf("c7c5"), delivered.map { it.toUci() })
+    }
+
+    @Test
     fun aHumanModelOnARealThreadIsNotCutOffByVirtualTime() = runTest {
         val repository = PendingRepository()
         val manager = EngineManager(
@@ -231,7 +259,7 @@ class EngineManagerTest {
 
     @Test
     fun aSlowHumanModelGivesWayToStockfishWhenTheClockIsShort() = runTest {
-        val repository = PendingRepository()
+        val repository = SlowAnalysisRepository()
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val slow = HumanMovePredictor { fens, elo, oppo ->
             delay(5_000)
@@ -245,11 +273,12 @@ class EngineManagerTest {
         val delivered = mutableListOf<ChessMove>()
 
         manager.requestEngineMove(board, EngineSettings(humanStyle = true), maxThinkMs = 1_000) { delivered += it }
-        advanceTimeBy(1_001)
-        repository.replies.single().complete(e5)
+        advanceTimeBy(999)
+        assertEquals(0, repository.bestMoveRequests)
         advanceTimeBy(2_000)
 
         assertEquals(listOf(e5), delivered)
+        assertTrue(repository.bestMoveRequests >= 1)
     }
 
     @Test
@@ -325,7 +354,7 @@ class EngineManagerTest {
 
     @Test
     fun aFailingHumanModelFallsBackToStockfish() = runTest {
-        val repository = PendingRepository()
+        val repository = SlowAnalysisRepository()
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val broken = HumanMovePredictor { _, _, _ -> error("model missing") }
         val manager = EngineManager(
@@ -336,11 +365,10 @@ class EngineManagerTest {
         val delivered = mutableListOf<ChessMove>()
 
         manager.requestEngineMove(board, EngineSettings(humanStyle = true)) { delivered += it }
-        runCurrent()
-        repository.replies.single().complete(e5)
         advanceTimeBy(120_000)
 
         assertEquals(listOf(e5), delivered)
+        assertTrue(repository.bestMoveRequests >= 1)
         assertNull(manager.error.value)
     }
 

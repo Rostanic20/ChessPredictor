@@ -5,31 +5,39 @@ import com.chesspredictor.domain.entities.GameState
 import com.chesspredictor.domain.usecases.ChessRulesEngine
 import com.chesspredictor.utils.ChessLogger
 import kotlinx.coroutines.CancellationException
+import kotlin.math.ln
 import kotlin.random.Random
+
+data class HumanChoice(val move: ChessMove, val difficulty: MoveDifficulty)
 
 class MaiaMoveChooser(
     private val predictor: HumanMovePredictor,
     private val rules: ChessRulesEngine = ChessRulesEngine(),
     private val random: Random = Random.Default
 ) {
-    suspend fun choose(history: List<String>, selfElo: Int, oppoElo: Int, judge: MoveJudge? = null): ChessMove? {
+    suspend fun choose(history: List<String>, selfElo: Int, oppoElo: Int, judge: MoveJudge? = null): HumanChoice? {
         val fen = history.last()
         val state = rules.parseGameState(fen)
         val legal = rules.getLegalMoves(state).associateBy { it.toUci() }
         if (legal.isEmpty()) return null
         val model = MaiaPolicy.distribution(predictor.logits(history, selfElo, oppoElo), legal.keys.toList(), MaiaEncoding.blackToMove(fen))
-        var candidates = model
+        val entropy = -model.values.sumOf { if (it > 0) it * ln(it) else 0.0 }
+        val chosen = pick(model, state, legal, judge)
+        return HumanChoice(legal.getValue(chosen), MoveDifficulty(model.getValue(chosen), entropy))
+    }
 
+    private suspend fun pick(model: Map<String, Double>, state: GameState, legal: Map<String, ChessMove>, judge: MoveJudge?): String {
+        var candidates = model
         repeat(MAX_VETOES) {
             val uci = sample(candidates)
-            if (judge == null || model.getValue(uci) >= SUSPICIOUS_PROBABILITY) return legal.getValue(uci)
-            if (!isBlunder(judge, state, legal.getValue(uci))) return legal.getValue(uci)
+            if (judge == null || model.getValue(uci) >= SUSPICIOUS_PROBABILITY) return uci
+            if (!isBlunder(judge, state, legal.getValue(uci))) return uci
             val rest = candidates - uci
-            if (rest.isEmpty()) return legal.getValue(uci)
+            if (rest.isEmpty()) return uci
             val total = rest.values.sum()
             candidates = rest.mapValues { it.value / total }
         }
-        return legal.getValue(candidates.maxBy { it.value }.key)
+        return candidates.maxBy { it.value }.key
     }
 
     private suspend fun isBlunder(judge: MoveJudge, state: GameState, move: ChessMove): Boolean {

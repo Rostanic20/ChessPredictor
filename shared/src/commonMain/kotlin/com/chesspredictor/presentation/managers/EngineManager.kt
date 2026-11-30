@@ -4,8 +4,10 @@ import com.chesspredictor.domain.entities.ChessBoard
 import com.chesspredictor.domain.entities.ChessMove
 import com.chesspredictor.domain.entities.EngineSettings
 import com.chesspredictor.domain.humanlike.GamePhase
+import com.chesspredictor.domain.humanlike.HumanChoice
 import com.chesspredictor.domain.humanlike.HumanThinkTime
 import com.chesspredictor.domain.humanlike.MaiaMoveChooser
+import com.chesspredictor.domain.humanlike.MoveDifficulty
 import com.chesspredictor.domain.humanlike.MoveKind
 import com.chesspredictor.domain.humanlike.StockfishJudge
 import com.chesspredictor.domain.humanlike.ThinkCell
@@ -113,11 +115,16 @@ class EngineManager(
                     settings.copy(timeLimit = minOf(settings.timeLimit, maxOf(it.toInt(), MIN_SEARCH_MS)))
                 } ?: settings
 
-                val finalMove = chooseHumanMove(history, settings, maxThinkMs) ?: engineMove(board, settings, searchSettings)
+                val human = chooseHumanMove(history, settings, maxThinkMs)
+                val finalMove = human?.move ?: engineMove(board, settings, searchSettings)
                 if (finalMove != null) {
                     if (context != null) {
                         val kind = context.kindOf(finalMove)
-                        if (kind != context.expectedKind) targetMs = sampleThink(context, kind, pace, maxThinkMs)
+                        if (human != null) {
+                            targetMs = sampleThink(context, kind, pace, maxThinkMs, human.difficulty)
+                        } else if (kind != context.expectedKind) {
+                            targetMs = sampleThink(context, kind, pace, maxThinkMs)
+                        }
                         val waitMs = (targetMs ?: 0L) - started.elapsedNow().inWholeMilliseconds
                         if (waitMs > 0) humanBehaviorManager?.think(waitMs) ?: delay(waitMs)
                     }
@@ -152,7 +159,7 @@ class EngineManager(
         _error.value = null
     }
 
-    private suspend fun chooseHumanMove(history: List<String>, settings: EngineSettings, maxThinkMs: Long?): ChessMove? {
+    private suspend fun chooseHumanMove(history: List<String>, settings: EngineSettings, maxThinkMs: Long?): HumanChoice? {
         if (!playsWithoutEngine(settings)) return null
         val chooser = moveChooser ?: return null
         val elo = settings.difficulty.eloRating
@@ -184,8 +191,8 @@ class EngineManager(
         return if (settings.humanStyle) mistakes.apply(move, board, searchSettings) else move
     }
 
-    private fun sampleThink(context: MoveContext, kind: MoveKind, pace: ThinkPace, maxThinkMs: Long?): Long =
-        thinkTime.sampleMs(ThinkCell(context.phase, pace.timeLeft, kind), pace).coerceAtMost(maxThinkMs ?: Long.MAX_VALUE)
+    private fun sampleThink(context: MoveContext, kind: MoveKind, pace: ThinkPace, maxThinkMs: Long?, difficulty: MoveDifficulty? = null): Long =
+        thinkTime.sampleMs(ThinkCell(context.phase, pace.timeLeft, kind), pace, difficulty).coerceAtMost(maxThinkMs ?: Long.MAX_VALUE)
 
     private class MoveContext(val phase: GamePhase, private val forced: Boolean, private val lastCapture: ChessMove?) {
         val expectedKind: MoveKind = when {

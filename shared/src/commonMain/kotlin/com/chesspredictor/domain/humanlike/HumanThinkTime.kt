@@ -34,6 +34,15 @@ enum class MoveKind { NORMAL, FORCED, RECAPTURE }
 
 data class ThinkCell(val phase: GamePhase, val timeLeft: TimeLeft, val kind: MoveKind)
 
+data class MoveDifficulty(val playedProbability: Double, val entropy: Double) {
+    internal val bucket: Int
+        get() = level(playedProbability, ThinkDifficultyTable.PLAYED_CUTS) * 3 + level(entropy, ThinkDifficultyTable.ENTROPY_CUTS)
+
+    private fun level(value: Double, cuts: DoubleArray) = cuts.count { value >= it }
+}
+
+internal data class DifficultyCell(val cell: ThinkCell, val bucket: Int)
+
 data class ThinkPace(val budgetSeconds: Double, val timeLeft: TimeLeft) {
     companion object {
         val CASUAL = ThinkPace(budgetSeconds = 7.5, timeLeft = TimeLeft.PLENTY)
@@ -47,8 +56,9 @@ data class ThinkPace(val budgetSeconds: Double, val timeLeft: TimeLeft) {
 
 class HumanThinkTime(private val random: Random = Random.Default) {
 
-    fun sampleMs(cell: ThinkCell, pace: ThinkPace): Long {
-        val quantiles = quantilesFor(cell)
+    fun sampleMs(cell: ThinkCell, pace: ThinkPace, difficulty: MoveDifficulty? = null): Long {
+        val quantiles = difficulty?.let { ThinkDifficultyTable.logSecondQuantiles[DifficultyCell(cell, it.bucket)] }
+            ?: quantilesFor(cell)
         val position = (random.nextDouble() * (quantiles.size + 1) - 0.5).coerceIn(0.0, quantiles.size - 1.0)
         val low = position.toInt()
         val high = minOf(low + 1, quantiles.size - 1)

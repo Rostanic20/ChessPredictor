@@ -21,13 +21,13 @@ class MaiaMoveChooserTest {
     @Test
     fun theFavouredLegalMoveIsPlayed() = runTest {
         val chooser = MaiaMoveChooser(predictor("c7c5" to 40f), random = Random(1))
-        assertEquals("c7c5", chooser.choose(listOf(afterE4), 1500, 1500)?.toUci())
+        assertEquals("c7c5", chooser.choose(listOf(afterE4), 1500, 1500)?.move?.toUci())
     }
 
     @Test
     fun anIllegalMoveIsNeverPlayedHoweverLikely() = runTest {
         val chooser = MaiaMoveChooser(predictor("e7e4" to 100f, "d7d5" to 30f), random = Random(1))
-        repeat(50) { assertEquals("d7d5", chooser.choose(listOf(afterE4), 1500, 1500)?.toUci()) }
+        repeat(50) { assertEquals("d7d5", chooser.choose(listOf(afterE4), 1500, 1500)?.move?.toUci()) }
     }
 
     private class AlwaysFirst : Random() {
@@ -57,7 +57,7 @@ class MaiaMoveChooserTest {
 
         val played = chooser.choose(listOf(afterE4), 1500, 1500, judge)
 
-        assertEquals(second.toUci(), played?.toUci())
+        assertEquals(second.toUci(), played?.move?.toUci())
         assertEquals(listOf(after(first), after(second)), judge.judged)
     }
 
@@ -67,7 +67,7 @@ class MaiaMoveChooserTest {
         val judge = RecordingJudge(blunders = emptySet())
         val chooser = MaiaMoveChooser(predictor("e7e5" to 6f), random = AlwaysFirst())
 
-        assertEquals(first.toUci(), chooser.choose(listOf(afterE4), 1500, 1500, judge)?.toUci())
+        assertEquals(first.toUci(), chooser.choose(listOf(afterE4), 1500, 1500, judge)?.move?.toUci())
         assertEquals(1, judge.judged.size)
     }
 
@@ -76,7 +76,7 @@ class MaiaMoveChooserTest {
         val judge = RecordingJudge(blunders = legal.map(::after).toSet())
         val chooser = MaiaMoveChooser(predictor("e7e5" to 40f), random = Random(3))
 
-        repeat(20) { assertEquals("e7e5", chooser.choose(listOf(afterE4), 1500, 1500, judge)?.toUci()) }
+        repeat(20) { assertEquals("e7e5", chooser.choose(listOf(afterE4), 1500, 1500, judge)?.move?.toUci()) }
         assertEquals(emptyList(), judge.judged)
     }
 
@@ -86,13 +86,23 @@ class MaiaMoveChooserTest {
         val judge = RecordingJudge(blunders = emptySet(), fail = true)
         val chooser = MaiaMoveChooser(predictor("e7e5" to 6f), random = AlwaysFirst())
 
-        assertEquals(first.toUci(), chooser.choose(listOf(afterE4), 1500, 1500, judge)?.toUci())
+        assertEquals(first.toUci(), chooser.choose(listOf(afterE4), 1500, 1500, judge)?.move?.toUci())
+    }
+
+    @Test
+    fun theChoiceReportsHowObviousTheMoveWas() = runTest {
+        val chooser = MaiaMoveChooser(predictor("c7c5" to 40f, "e7e5" to 40f), random = Random(2))
+
+        val difficulty = requireNotNull(chooser.choose(listOf(afterE4), 1500, 1500)).difficulty
+
+        assertEquals(0.5, difficulty.playedProbability, 1e-6)
+        assertEquals(kotlin.math.ln(2.0), difficulty.entropy, 1e-6)
     }
 
     @Test
     fun movesAreSampledInProportionToTheirProbability() = runTest {
         val chooser = MaiaMoveChooser(predictor("c7c5" to 20f, "e7e5" to 20f), random = Random(5))
-        val picks = List(2_000) { chooser.choose(listOf(afterE4), 1500, 1500)?.toUci() }.groupingBy { it }.eachCount()
+        val picks = List(2_000) { chooser.choose(listOf(afterE4), 1500, 1500)?.move?.toUci() }.groupingBy { it }.eachCount()
         assertEquals(setOf("c7c5", "e7e5"), picks.keys)
         assertTrue(picks.getValue("c7c5") in 900..1100, "c7c5 picked ${picks["c7c5"]} times")
     }

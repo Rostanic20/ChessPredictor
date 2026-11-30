@@ -10,9 +10,26 @@ import kotlin.test.assertTrue
 class HumanThinkTimeTest {
     private val blitz = ThinkPace(budgetSeconds = 4.5, timeLeft = TimeLeft.PLENTY)
 
-    private fun medianMs(cell: ThinkCell, pace: ThinkPace, seed: Int = 3): Long {
+    private fun medianMs(cell: ThinkCell, pace: ThinkPace, seed: Int = 3, difficulty: MoveDifficulty? = null): Long {
         val sampler = HumanThinkTime(Random(seed))
-        return List(4_001) { sampler.sampleMs(cell, pace) }.sorted()[2_000]
+        return List(4_001) { sampler.sampleMs(cell, pace, difficulty) }.sorted()[2_000]
+    }
+
+    @Test
+    fun obviousMovesArePlayedFasterThanHardOnes() {
+        val cell = ThinkCell(GamePhase.MIDDLEGAME, TimeLeft.MOST, MoveKind.NORMAL)
+        val obvious = medianMs(cell, blitz, difficulty = MoveDifficulty(playedProbability = 0.9, entropy = 0.4))
+        val plain = medianMs(cell, blitz)
+        val hard = medianMs(cell, blitz, difficulty = MoveDifficulty(playedProbability = 0.05, entropy = 2.5))
+        assertTrue(obvious < plain * 0.7, "obvious $obvious vs table $plain")
+        assertTrue(hard > plain * 1.3, "hard $hard vs table $plain")
+    }
+
+    @Test
+    fun aDifficultyWithoutEnoughDataFallsBackToTheTable() {
+        val rare = MoveDifficulty(playedProbability = 0.05, entropy = 0.1)
+        val cell = ThinkTimeTable.logSecondQuantiles.keys.first { DifficultyCell(it, rare.bucket) !in ThinkDifficultyTable.logSecondQuantiles }
+        assertEquals(medianMs(cell, blitz), medianMs(cell, blitz, difficulty = rare))
     }
 
     @Test
